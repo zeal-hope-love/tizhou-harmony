@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "题舟 · AI 题库复习助手"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "上传题库，AI 补全答案，答题、背题、模拟考试"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "题舟"
+    }
+  ]
+}
