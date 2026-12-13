@@ -3,6 +3,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { picker, fileUri } from '@kit.CoreFileKit';
 import { display, window } from '@kit.ArkUI';
 import { http } from '@kit.NetworkKit';
+import { common } from '@kit.AbilityKit';
 
 const VERSION_URL = 'https://37p8rybltiub2vleof7.traesite.cn/version.json';
 
@@ -16,13 +17,16 @@ interface UpdatePayload {
 class HarmonyBridge {
   private themeHandler: (theme: string) => void;
   private updateHandler: (requestId: string) => void;
+  private externalHandler: (url: string) => void;
 
   constructor(
     themeHandler: (theme: string) => void,
-    updateHandler: (requestId: string) => void
+    updateHandler: (requestId: string) => void,
+    externalHandler: (url: string) => void
   ) {
     this.themeHandler = themeHandler;
     this.updateHandler = updateHandler;
+    this.externalHandler = externalHandler;
   }
 
   setTheme(theme: string): void {
@@ -32,6 +36,11 @@ class HarmonyBridge {
   // 网页源自本地 rawfile，跨域 fetch 会被拦截，这里由原生代取版本清单
   checkUpdate(requestId: string): void {
     this.updateHandler(requestId);
+  }
+
+  // WebView 内 target="_blank" 不会开新窗口，交给系统浏览器处理
+  openExternal(url: string): void {
+    this.externalHandler(url);
   }
 }
 
@@ -49,8 +58,28 @@ struct Index {
     },
     (requestId: string) => {
       this.requestVersion(requestId);
+    },
+    (url: string) => {
+      this.openInBrowser(url);
     }
   );
+
+  // 用系统浏览器打开外链
+  private openInBrowser(url: string): void {
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      return;
+    }
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    if (!context) {
+      return;
+    }
+    context.startAbility({
+      action: 'ohos.want.action.viewData',
+      uri: url
+    }).catch((error: BusinessError) => {
+      console.error(`[tizhou] openExternal failed: ${error.code}`);
+    });
+  }
 
   // 请求版本清单，结果通过 runJavaScript 回传给网页
   private requestVersion(requestId: string): void {
@@ -202,7 +231,7 @@ struct Index {
         .javaScriptProxy({
           object: this.bridge,
           name: 'tizhouHarmony',
-          methodList: ['setTheme', 'checkUpdate'],
+          methodList: ['setTheme', 'checkUpdate', 'openExternal'],
           controller: this.controller
         })
         .onControllerAttached(() => {

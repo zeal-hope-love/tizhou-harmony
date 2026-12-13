@@ -6,7 +6,7 @@
 
 **题舟的 HarmonyOS ArkTS WebView 外壳，复用同一套界面与本地数据**
 
-[主仓库](https://github.com/zeal-hope-love/tizhou) · [在线体验](https://37p8rybltiub2vleof7.traesite.cn) · [下载](https://github.com/zeal-hope-love/tizhou-harmony/releases/latest)
+[主仓库](https://github.com/zeal-hope-love/tizhou) · [作品介绍](https://37pfcv8y1ujb9loz0en.traesite.cn) · [在线体验](https://37p8rybltiub2vleof7.traesite.cn) · [下载](https://github.com/zeal-hope-love/tizhou-harmony/releases/latest)
 
 </div>
 
