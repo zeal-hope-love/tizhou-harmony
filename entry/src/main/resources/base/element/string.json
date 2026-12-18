@@ -11,6 +11,10 @@
     {
       "name": "EntryAbility_label",
       "value": "题舟"
+    },
+    {
+      "name": "network_info_reason",
+      "value": "用于局域网同步时识别本机网络，只在同一 Wi-Fi 或热点下传输题库"
     }
   ]
 }

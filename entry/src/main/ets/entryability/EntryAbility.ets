@@ -37,6 +37,8 @@ export default class EntryAbility extends UIAbility {
   onWindowStageCreate(windowStage: window.WindowStage): void {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageCreate');
 
+    const dark = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+
     // 全屏布局 + 透明系统栏，让网页背景一直延伸到状态栏和导航条
     windowStage.getMainWindow((err: BusinessError, win: window.Window) => {
       if (err.code) {
@@ -51,8 +53,8 @@ export default class EntryAbility extends UIAbility {
       win.setWindowSystemBarProperties({
         statusBarColor: '#00000000',
         navigationBarColor: '#00000000',
-        statusBarContentColor: '#1A2233',
-        navigationBarContentColor: '#1A2233'
+        statusBarContentColor: dark ? '#E9ECF3' : '#1A2233',
+        navigationBarContentColor: dark ? '#E9ECF3' : '#1A2233'
       }).catch((error: BusinessError) => {
         hilog.error(DOMAIN, 'testTag', 'Failed to set system bar properties. Cause: %{public}s',
           JSON.stringify(error));
@@ -65,6 +67,15 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
+      try {
+        windowStage.getMainWindow((windowErr: BusinessError, win: window.Window) => {
+          if (!windowErr.code) {
+            win.setWindowBackgroundColor(dark ? '#0d0f14' : '#f2f4f9');
+          }
+        });
+      } catch (error) {
+        hilog.error(DOMAIN, 'testTag', 'Failed to set window background. Cause: %{public}s', JSON.stringify(error));
+      }
     });
   }
 
