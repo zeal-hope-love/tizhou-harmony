@@ -206,8 +206,6 @@ struct Index {
   private safeBottom: number = 0;
   @State private scrimHeight: number = 0;
   @State private isDark: boolean = false;
-  // WebView 首帧出来前沿用系统启动页的图标+底色，避免中间闪一块纯色空白
-  @State private pageLoaded: boolean = false;
   private bridge: HarmonyBridge = new HarmonyBridge(
     (theme: string) => {
       this.applyBarTheme(theme);
@@ -949,7 +947,6 @@ struct Index {
               this.setupDownload();
             })
             .onPageEnd(() => {
-              this.pageLoaded = true;
               this.ensureAgent();
               if (this.mainWindow) {
                 this.refreshInsets(this.mainWindow);
@@ -962,19 +959,6 @@ struct Index {
         .height('100%')
         .backgroundColor(this.isDark ? '#0d0f14' : '#f2f4f9')
 
-        // WebView 首帧出来前延续系统启动页（同图标、同底色），不显示中间那段纯色空白
-        if (!this.pageLoaded) {
-          Column() {
-            Image($r('app.media.startIcon'))
-              .width(120)
-              .height(120)
-              .objectFit(ImageFit.Contain)
-          }
-          .width('100%')
-          .height('100%')
-          .justifyContent(FlexAlign.Center)
-          .backgroundColor(this.isDark ? '#0d0f14' : '#f2f4f9')
-        }
 
         // 状态栏毛玻璃兜底：只做背景模糊，不叠加任何底色
         if (this.scrimHeight > 0) {
