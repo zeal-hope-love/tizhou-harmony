@@ -17,6 +17,11 @@ const UDP_PORT = 47833;
 const UDP_BROADCAST = '255.255.255.255';
 const THEME_PREF_NAME: string = 'tizhou_ui';
 
+// 系统返回键：问网页是否已按页面层级回退（"1" 已处理 / "0" 已到 1 级页面）
+const BACK_SCRIPT: string =
+  '(function(){try{return window.__tizhouBack && window.__tizhouBack() ? "1" : "0"}' +
+  'catch(e){return "0"}})()';
+
 // 计算网卡广播地址：手机开热点时默认路由走蜂窝网络，255.255.255.255 可能发不到热点侧
 function ipv4ToNumber(ip: string): number {
   const parts = ip.split('.');
@@ -204,6 +209,8 @@ struct Index {
   private syncHttp: SyncHttpServer | undefined = undefined;
   private safeTop: number = 0;
   private safeBottom: number = 0;
+  private backPending: boolean = false;
+  private lastBackTime: number = 0;
   @State private scrimHeight: number = 0;
   @State private isDark: boolean = false;
   private bridge: HarmonyBridge = new HarmonyBridge(
@@ -908,16 +915,53 @@ struct Index {
     }
   }
 
+  // 系统返回键：先让网页按页面层级回退（window.__tizhouBack），未处理时走双击退出
   onBackPress(): boolean {
-    try {
-      if (this.controller.accessBackward()) {
-        this.controller.backward();
-        return true;
-      }
-    } catch (error) {
-      // Web 尚未就绪时直接退出应用
+    if (this.backPending) {
+      return true;
     }
-    return false;
+    this.backPending = true;
+    try {
+      this.controller.runJavaScript(BACK_SCRIPT)
+        .then((result: string) => {
+          this.backPending = false;
+          if (result === '1') {
+            this.lastBackTime = 0;
+            return;
+          }
+          this.handleRootBack();
+        })
+        .catch(() => {
+          // WebView 未就绪或脚本执行失败：按 1 级页面处理，避免返回键被吞掉
+          this.backPending = false;
+          this.handleRootBack();
+        });
+    } catch (error) {
+      this.backPending = false;
+      this.handleRootBack();
+    }
+    return true;
+  }
+
+  // 1 级页面：2 秒内再按一次返回键才退出应用
+  private handleRootBack(): void {
+    const now = Date.now();
+    if (this.lastBackTime > 0 && now - this.lastBackTime < 2000) {
+      this.lastBackTime = 0;
+      try {
+        const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+        if (context) {
+          context.terminateSelf().catch((error: BusinessError) => {
+            console.error(`[tizhou] terminateSelf failed: ${error.code}`);
+          });
+        }
+      } catch (error) {
+        console.error('[tizhou] terminateSelf failed');
+      }
+      return;
+    }
+    this.lastBackTime = now;
+    promptAction.showToast({ message: '再按一次返回退出题舟' });
   }
 
   build() {
