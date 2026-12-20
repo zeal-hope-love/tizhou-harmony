@@ -22,6 +22,12 @@ const BACK_SCRIPT: string =
   '(function(){try{return window.__tizhouBack && window.__tizhouBack() ? "1" : "0"}' +
   'catch(e){return "0"}})()';
 
+// runJavaScript 的返回值在真机上可能带引号或其它格式（例如 "\"1\""），规范化后再判断
+function isBackHandledResult(result: string): boolean {
+  const normalized = result.replace(/["']/g, '').trim().toLowerCase();
+  return normalized === '1' || normalized === 'true';
+}
+
 // 计算网卡广播地址：手机开热点时默认路由走蜂窝网络，255.255.255.255 可能发不到热点侧
 function ipv4ToNumber(ip: string): number {
   const parts = ip.split('.');
@@ -92,6 +98,7 @@ class HarmonyBridge {
   private agentConfigureHandler: (requestId: string, enabled: string) => void;
   private agentResetTokenHandler: (requestId: string) => void;
   private lanAddressesHandler: () => string;
+  private backAvailable: boolean = false;
 
   constructor(
     themeHandler: (theme: string) => void,
@@ -123,6 +130,15 @@ class HarmonyBridge {
     this.agentConfigureHandler = agentConfigureHandler;
     this.agentResetTokenHandler = agentResetTokenHandler;
     this.lanAddressesHandler = lanAddressesHandler;
+  }
+
+  // 页面同步“当前页面是否有上一级”：系统返回键据此决定层级回退还是双击退出
+  setBackAvailable(value: string): void {
+    this.backAvailable = value === '1';
+  }
+
+  isBackAvailable(): boolean {
+    return this.backAvailable;
   }
 
   setTheme(theme: string): void {
@@ -915,17 +931,33 @@ struct Index {
     }
   }
 
-  // 系统返回键：先让网页按页面层级回退（window.__tizhouBack），未处理时走双击退出
+  // 系统返回键：网页通过 setBackAvailable 把“当前页面是否有上一级”同步给原生。
+  // 有上一级时直接让网页按层级回退（不看 runJavaScript 返回值），否则走双击退出。
   onBackPress(): boolean {
+    if (this.bridge.isBackAvailable()) {
+      this.lastBackTime = 0;
+      try {
+        this.controller
+          .runJavaScript('window.__tizhouBack && window.__tizhouBack()')
+          .catch(() => {
+            // 页面已退出时忽略
+          });
+      } catch (error) {
+        // WebView 未就绪时忽略，等待下一次返回键
+      }
+      return true;
+    }
     if (this.backPending) {
       return true;
     }
+    // 兜底：原生标记尚未同步时，仍用脚本返回值判断（兼容旧页面）。
+    // 真机返回值可能带引号（例如 "\"1\""），规范化后再比较。
     this.backPending = true;
     try {
       this.controller.runJavaScript(BACK_SCRIPT)
         .then((result: string) => {
           this.backPending = false;
-          if (result === '1') {
+          if (isBackHandledResult(result)) {
             this.lastBackTime = 0;
             return;
           }
@@ -984,7 +1016,7 @@ struct Index {
               name: 'tizhouHarmony',
               methodList: ['setTheme', 'openExternal', 'vibrate', 'saveBackup', 'pickBackup',
                 'startScan', 'startUdp', 'stopUdp', 'udpAdvertise', 'udpSend', 'getLanAddresses',
-                'agentStatus', 'agentConfigure', 'agentResetToken'],
+                'agentStatus', 'agentConfigure', 'agentResetToken', 'setBackAvailable'],
               controller: this.controller
             })
             .onControllerAttached(() => {
