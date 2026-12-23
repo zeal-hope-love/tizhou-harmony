@@ -27,6 +27,7 @@ export interface AgentActivityEvent {
   at: number;
   agentKey: string;
   agent: string;
+  model?: string;
   method: string;
   path: string;
   action: string;
@@ -39,6 +40,7 @@ export interface AgentActivityAgent {
   key: string;
   name: string;
   userAgent?: string;
+  model?: string;
   firstAt: number;
   lastAt: number;
   total: number;
@@ -550,6 +552,9 @@ export class AgentServer {
       if (item.userAgent) {
         copy.userAgent = item.userAgent;
       }
+      if (item.model) {
+        copy.model = item.model;
+      }
       agents.push(copy);
     });
     agents.sort((a: AgentActivityAgent, b: AgentActivityAgent) => b.lastAt - a.lastAt);
@@ -999,6 +1004,8 @@ export class AgentServer {
       const now = Date.now();
       const rawHeader = context.request.headers.get('x-tizhou-agent');
       const headerName = rawHeader ? rawHeader.trim().slice(0, 60) : '';
+      const rawModelHeader = context.request.headers.get('x-tizhou-model');
+      const headerModel = rawModelHeader ? rawModelHeader.trim().slice(0, 60) : '';
       const rawUserAgent = context.request.headers.get('user-agent');
       const userAgent = rawUserAgent ? rawUserAgent.trim() : '';
       const name = headerName || userAgent || '未知 Agent';
@@ -1010,6 +1017,7 @@ export class AgentServer {
         at: now,
         agentKey: key,
         agent: name,
+        model: headerModel ? headerModel : undefined,
         method: method,
         path: context.path,
         action: describeAgentAction(method, context.path),
@@ -1041,6 +1049,9 @@ export class AgentServer {
       }
       if (userAgent) {
         agent.userAgent = userAgent;
+      }
+      if (headerModel) {
+        agent.model = headerModel;
       }
       agent.name = name;
       agent.lastAt = now;
@@ -1127,7 +1138,7 @@ export class AgentServer {
       'Content-Type: application/json; charset=utf-8\r\n' +
       `Content-Length: ${byteLength(body)}\r\n` +
       'Access-Control-Allow-Origin: *\r\n' +
-      'Access-Control-Allow-Headers: Authorization, Content-Type, X-Tizhou-Token, X-Tizhou-Agent\r\n' +
+      'Access-Control-Allow-Headers: Authorization, Content-Type, X-Tizhou-Token, X-Tizhou-Agent, X-Tizhou-Model\r\n' +
       'Access-Control-Allow-Private-Network: true\r\n' +
       'Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n' +
       'Connection: close\r\n\r\n';
