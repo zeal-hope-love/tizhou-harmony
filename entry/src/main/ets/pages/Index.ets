@@ -9,7 +9,7 @@ import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
-import { AgentServer, AgentStatusData } from '../agent/AgentServer';
+import { AgentServer, AgentActivitySnapshot, AgentStatusData } from '../agent/AgentServer';
 import { SyncHttpServer } from '../agent/SyncServer';
 
 // 局域网配对：与桌面版、网页端约定一致的 UDP 端口
@@ -81,6 +81,14 @@ interface AgentStatusMessage {
   error: string;
 }
 
+// Agent 活动快照：网页设置页通过 window.__tizhouAgentActivity 接收
+interface AgentActivityMessage {
+  requestId: string;
+  ok: boolean;
+  data?: AgentActivitySnapshot;
+  error: string;
+}
+
 const BACKUP_CHUNK_SIZE = 262144;
 
 class HarmonyBridge {
@@ -97,6 +105,7 @@ class HarmonyBridge {
   private agentStatusHandler: (requestId: string) => void;
   private agentConfigureHandler: (requestId: string, enabled: string) => void;
   private agentResetTokenHandler: (requestId: string) => void;
+  private agentActivityHandler: (requestId: string) => void;
   private lanAddressesHandler: () => string;
   private backAvailable: boolean = false;
 
@@ -114,6 +123,7 @@ class HarmonyBridge {
     agentStatusHandler: (requestId: string) => void,
     agentConfigureHandler: (requestId: string, enabled: string) => void,
     agentResetTokenHandler: (requestId: string) => void,
+    agentActivityHandler: (requestId: string) => void,
     lanAddressesHandler: () => string
   ) {
     this.themeHandler = themeHandler;
@@ -129,6 +139,7 @@ class HarmonyBridge {
     this.agentStatusHandler = agentStatusHandler;
     this.agentConfigureHandler = agentConfigureHandler;
     this.agentResetTokenHandler = agentResetTokenHandler;
+    this.agentActivityHandler = agentActivityHandler;
     this.lanAddressesHandler = lanAddressesHandler;
   }
 
@@ -206,6 +217,11 @@ class HarmonyBridge {
   agentResetToken(requestId: string): void {
     this.agentResetTokenHandler(requestId);
   }
+
+  // 局域网 Agent 活动快照，结果通过 window.__tizhouAgentActivity 回传
+  agentActivity(requestId: string): void {
+    this.agentActivityHandler(requestId);
+  }
 }
 
 @Entry
@@ -269,6 +285,9 @@ struct Index {
     },
     (requestId: string) => {
       this.resetAgentToken(requestId);
+    },
+    (requestId: string) => {
+      this.reportAgentActivity(requestId);
     },
     () => this.lanAddressesJson()
   );
@@ -613,6 +632,38 @@ struct Index {
     };
     const script =
       `window.__tizhouAgentStatus&&window.__tizhouAgentStatus(${JSON.stringify(payload)});`;
+    setTimeout(() => {
+      this.controller.runJavaScript(script).catch(() => {
+        // 页面已退出时忽略
+      });
+    }, 0);
+  }
+
+  private reportAgentActivity(requestId: string): void {
+    const agent = this.agent;
+    if (!agent) {
+      this.deliverAgentActivity(requestId, undefined, 'Agent 接口未初始化');
+      return;
+    }
+    const snapshot = agent.getActivity(200);
+    this.deliverAgentActivity(requestId, snapshot, '');
+  }
+
+  private deliverAgentActivity(
+    requestId: string,
+    snapshot: AgentActivitySnapshot | undefined,
+    error: string
+  ): void {
+    const payload: AgentActivityMessage = {
+      requestId: requestId,
+      ok: snapshot !== undefined,
+      error: error
+    };
+    if (snapshot !== undefined) {
+      payload.data = snapshot;
+    }
+    const script =
+      `window.__tizhouAgentActivity&&window.__tizhouAgentActivity(${JSON.stringify(payload)});`;
     setTimeout(() => {
       this.controller.runJavaScript(script).catch(() => {
         // 页面已退出时忽略
@@ -1016,7 +1067,7 @@ struct Index {
               name: 'tizhouHarmony',
               methodList: ['setTheme', 'openExternal', 'vibrate', 'saveBackup', 'pickBackup',
                 'startScan', 'startUdp', 'stopUdp', 'udpAdvertise', 'udpSend', 'getLanAddresses',
-                'agentStatus', 'agentConfigure', 'agentResetToken', 'setBackAvailable'],
+                'agentStatus', 'agentConfigure', 'agentResetToken', 'agentActivity', 'setBackAvailable'],
               controller: this.controller
             })
             .onControllerAttached(() => {

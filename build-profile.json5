@@ -1,42 +1,56 @@
 {
-  "app": {
-    "signingConfigs": [],
-    "products": [
+  app: {
+    signingConfigs: [
       {
-        "name": "default",
-        "signingConfig": "default",
-        "targetSdkVersion": "6.1.0(23)",
-        "compatibleSdkVersion": "6.1.0(23)",
-        "runtimeOS": "HarmonyOS",
-        "buildOption": {
-          "strictMode": {
-            "caseSensitiveCheck": true,
-            "useNormalizedOHMUrl": true
-          }
-        }
-      }
+        name: 'default',
+        type: 'HarmonyOS',
+        material: {
+          certpath: 'C:\\Users\\PoXia\\Documents\\tizhou-keys\\tizhou-release.cer',
+          keyAlias: 'tizhou',
+          keyPassword: '000000249e1980e62794f1c126ddea42875968f345b49036d2ac8450938b0ab8e299e5cebdbf2950a5ee3818647ed343ed298090',
+          profile: 'C:\\Users\\PoXia\\Documents\\tizhou-keys\\tizhou-release-profileRelease.p7b',
+          signAlg: 'SHA256withECDSA',
+          storeFile: 'C:\\Users\\PoXia\\Documents\\tizhou-keys\\tizhou-release.p12',
+          storePassword: '000000249e1980e62794f1c126ddea42875968f345b49036d2ac8450938b0ab8e299e5cebdbf2950a5ee3818647ed343ed298090',
+        },
+      },
     ],
-    "buildModeSet": [
+    products: [
       {
-        "name": "debug",
+        name: 'default',
+        signingConfig: 'default',
+        targetSdkVersion: '6.1.0(23)',
+        compatibleSdkVersion: '6.1.0(23)',
+        runtimeOS: 'HarmonyOS',
+        buildOption: {
+          strictMode: {
+            caseSensitiveCheck: true,
+            useNormalizedOHMUrl: true,
+          },
+        },
+      },
+    ],
+    buildModeSet: [
+      {
+        name: 'debug',
       },
       {
-        "name": "release"
-      }
-    ]
+        name: 'release',
+      },
+    ],
   },
-  "modules": [
+  modules: [
     {
-      "name": "entry",
-      "srcPath": "./entry",
-      "targets": [
+      name: 'entry',
+      srcPath: './entry',
+      targets: [
         {
-          "name": "default",
-          "applyToProducts": [
-            "default"
-          ]
-        }
-      ]
-    }
-  ]
+          name: 'default',
+          applyToProducts: [
+            'default',
+          ],
+        },
+      ],
+    },
+  ],
 }

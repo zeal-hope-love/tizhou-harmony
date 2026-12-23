@@ -10,6 +10,9 @@ const AGENT_DEFAULT_PORT: number = 17871;
 const AGENT_PORT_TRIES: number = 5;
 const AGENT_BODY_LIMIT: number = 16 * 1024 * 1024;
 const AGENT_CHUNK_SIZE: number = 262144;
+const AGENT_ACTIVITY_WINDOW_MS: number = 120000;
+const AGENT_ACTIVITY_MAX_EVENTS: number = 300;
+const AGENT_ACTIVITY_MAX_AGENTS: number = 30;
 
 export interface AgentStatusData {
   enabled: boolean;
@@ -17,6 +20,46 @@ export interface AgentStatusData {
   token: string;
   url: string;
   error: string;
+}
+
+export interface AgentActivityEvent {
+  id: string;
+  at: number;
+  agentKey: string;
+  agent: string;
+  method: string;
+  path: string;
+  action: string;
+  ok: boolean;
+  status: number;
+  durationMs: number;
+}
+
+export interface AgentActivityAgent {
+  key: string;
+  name: string;
+  userAgent?: string;
+  firstAt: number;
+  lastAt: number;
+  total: number;
+  okCount: number;
+  failCount: number;
+  lastAction: string;
+  online: boolean;
+}
+
+export interface AgentActivitySnapshot {
+  supported: boolean;
+  agents: AgentActivityAgent[];
+  events: AgentActivityEvent[];
+  activeCount: number;
+  windowMs: number;
+}
+
+interface AgentActivityContext {
+  request: ParsedRequest;
+  path: string;
+  startedAt: number;
 }
 
 interface ParsedRequest {
@@ -39,6 +82,7 @@ interface DeleteMeta {
 
 interface FolderNameMeta {
   name: string;
+  parentId?: string;
 }
 
 interface FolderIdMeta {
@@ -61,6 +105,22 @@ interface HistoryMeta {
   bankId: string;
   questionId: string;
   wrongOnly: boolean;
+}
+
+interface PracticeRecordsMeta {
+  limit: number;
+  offset: number;
+  bankId: string;
+  mode: string;
+}
+
+interface PracticeRecordIdMeta {
+  id: string;
+}
+
+interface FolderMoveMeta {
+  id: string;
+  parentId: string;
 }
 
 interface PingPayload {
@@ -197,6 +257,86 @@ function normalizePath(path: string): string {
   return value.length ? value : '/';
 }
 
+function hasSinglePathSegment(path: string, prefix: string, suffix: string): boolean {
+  if (path.length <= prefix.length + suffix.length) {
+    return false;
+  }
+  if (path.indexOf(prefix) !== 0) {
+    return false;
+  }
+  if (suffix.length > 0 && !path.endsWith(suffix)) {
+    return false;
+  }
+  const middle = path.slice(prefix.length, path.length - suffix.length);
+  return middle.length > 0 && middle.indexOf('/') < 0;
+}
+
+export function describeAgentAction(method: string, path: string): string {
+  const m = method.toUpperCase();
+  const p = path;
+  if (p === '/api/agent/ping') {
+    return '确认连接';
+  }
+  if (p === '/api/agent/help') {
+    return '查看接口说明';
+  }
+  if (p === '/api/agent/banks') {
+    return m === 'GET' ? '查看题库列表' : `${m} ${p}`;
+  }
+  if (p === '/api/agent/import') {
+    return m === 'POST' ? '写入题库' : `${m} ${p}`;
+  }
+  if (p === '/api/agent/current') {
+    return '查看当前题目';
+  }
+  if (p === '/api/agent/records' || p === '/api/agent/history' || p === '/api/agent/progress') {
+    return '查看答题记录';
+  }
+  if (p === '/api/agent/practice-records') {
+    return m === 'GET' ? '查看练习记录' : `${m} ${p}`;
+  }
+  if (hasSinglePathSegment(p, '/api/agent/practice-records/', '/wrong-replay')) {
+    return '错题重练';
+  }
+  if (hasSinglePathSegment(p, '/api/agent/practice-records/', '')) {
+    if (m === 'GET') {
+      return '查看练习记录详情';
+    }
+    if (m === 'DELETE') {
+      return '删除练习记录';
+    }
+  }
+  if (hasSinglePathSegment(p, '/api/agent/banks/', '/questions')) {
+    return '读取题目';
+  }
+  if (hasSinglePathSegment(p, '/api/agent/banks/', '/folder')) {
+    return '移动题库到文件夹';
+  }
+  if (hasSinglePathSegment(p, '/api/agent/banks/', '') && m === 'DELETE') {
+    return '删除题库';
+  }
+  if (p === '/api/agent/folders') {
+    if (m === 'GET') {
+      return '查看文件夹';
+    }
+    if (m === 'POST') {
+      return '新建文件夹';
+    }
+  }
+  if (hasSinglePathSegment(p, '/api/agent/folders/', '/move')) {
+    return '移动文件夹';
+  }
+  if (hasSinglePathSegment(p, '/api/agent/folders/', '')) {
+    if (m === 'PATCH') {
+      return '重命名文件夹';
+    }
+    if (m === 'DELETE') {
+      return '删除文件夹';
+    }
+  }
+  return `${m} ${p}`;
+}
+
 function queryValue(query: string, key: string): string {
   const parts = query.split('&');
   for (const part of parts) {
@@ -261,6 +401,10 @@ export class AgentServer {
   private token: string = '';
   private enabled: boolean = true;
   private lastError: string = '';
+  private activityAgents: Map<string, AgentActivityAgent> = new Map<string, AgentActivityAgent>();
+  private activityEvents: AgentActivityEvent[] = [];
+  private activityContexts: Map<socket.TCPSocketConnection, AgentActivityContext> =
+    new Map<socket.TCPSocketConnection, AgentActivityContext>();
 
   constructor(context: common.UIAbilityContext, runScript: (script: string) => Promise<string>) {
     this.context = context;
@@ -378,6 +522,64 @@ export class AgentServer {
     return status;
   }
 
+  getActivity(limit: number = 200): AgentActivitySnapshot {
+    const now = Date.now();
+    let max = Math.floor(limit);
+    if (!Number.isFinite(max)) {
+      max = 200;
+    }
+    if (max < 0) {
+      max = 0;
+    }
+    if (max > AGENT_ACTIVITY_MAX_EVENTS) {
+      max = AGENT_ACTIVITY_MAX_EVENTS;
+    }
+    const agents: AgentActivityAgent[] = [];
+    this.activityAgents.forEach((item: AgentActivityAgent) => {
+      const copy: AgentActivityAgent = {
+        key: item.key,
+        name: item.name,
+        firstAt: item.firstAt,
+        lastAt: item.lastAt,
+        total: item.total,
+        okCount: item.okCount,
+        failCount: item.failCount,
+        lastAction: item.lastAction,
+        online: now - item.lastAt <= AGENT_ACTIVITY_WINDOW_MS
+      };
+      if (item.userAgent) {
+        copy.userAgent = item.userAgent;
+      }
+      agents.push(copy);
+    });
+    agents.sort((a: AgentActivityAgent, b: AgentActivityAgent) => b.lastAt - a.lastAt);
+    let events: AgentActivityEvent[] = [];
+    if (max > 0) {
+      const start = Math.max(0, this.activityEvents.length - max);
+      events = this.activityEvents.slice(start).reverse();
+    }
+    let activeCount = 0;
+    for (let i = 0; i < agents.length; i++) {
+      if (agents[i].online) {
+        activeCount += 1;
+      }
+    }
+    const snapshot: AgentActivitySnapshot = {
+      supported: true,
+      agents: agents,
+      events: events,
+      activeCount: activeCount,
+      windowMs: AGENT_ACTIVITY_WINDOW_MS
+    };
+    return snapshot;
+  }
+
+  clearActivity(): AgentActivitySnapshot {
+    this.activityAgents.clear();
+    this.activityEvents = [];
+    return this.getActivity(0);
+  }
+
   private async persist(): Promise<void> {
     try {
       const store = await preferences.getPreferences(this.context, AGENT_PREF_NAME);
@@ -478,6 +680,11 @@ export class AgentServer {
       return;
     }
     const path = normalizePath(request.path);
+    this.activityContexts.set(client, {
+      request: request,
+      path: path,
+      startedAt: Date.now()
+    });
     if (!this.authenticated(request.headers)) {
       this.respond(
         client,
@@ -550,7 +757,63 @@ export class AgentServer {
       return;
     }
 
+    if (request.method === 'GET' && path === '/api/agent/practice-records') {
+      const limitRaw = Number.parseInt(queryValue(request.query, 'limit'), 10);
+      const offsetRaw = Number.parseInt(queryValue(request.query, 'offset'), 10);
+      let limit = Number.isNaN(limitRaw) ? 200 : limitRaw;
+      if (limit < 1) {
+        limit = 1;
+      }
+      if (limit > 2000) {
+        limit = 2000;
+      }
+      let offset = Number.isNaN(offsetRaw) ? 0 : offsetRaw;
+      if (offset < 0) {
+        offset = 0;
+      }
+      const practiceMeta: PracticeRecordsMeta = {
+        limit: limit,
+        offset: offset,
+        bankId: queryValue(request.query, 'bankId'),
+        mode: queryValue(request.query, 'mode')
+      };
+      await this.relay(client, 'practiceRecords.list', JSON.stringify(practiceMeta), '');
+      return;
+    }
+
     const segments = path.split('/');
+
+    if (
+      segments.length === 5 &&
+      segments[1] === 'api' &&
+      segments[2] === 'agent' &&
+      segments[3] === 'practice-records' &&
+      segments[4].length > 0
+    ) {
+      const recordMeta: PracticeRecordIdMeta = { id: segments[4] };
+      if (request.method === 'GET') {
+        await this.relay(client, 'practiceRecords.get', JSON.stringify(recordMeta), '');
+        return;
+      }
+      if (request.method === 'DELETE') {
+        await this.relay(client, 'practiceRecords.delete', JSON.stringify(recordMeta), '');
+        return;
+      }
+    }
+
+    if (
+      request.method === 'POST' &&
+      segments.length === 6 &&
+      segments[1] === 'api' &&
+      segments[2] === 'agent' &&
+      segments[3] === 'practice-records' &&
+      segments[5] === 'wrong-replay' &&
+      segments[4].length > 0
+    ) {
+      const replayMeta: PracticeRecordIdMeta = { id: segments[4] };
+      await this.relay(client, 'practiceRecords.wrongReplay', JSON.stringify(replayMeta), '');
+      return;
+    }
     if (
       request.method === 'GET' &&
       segments.length === 6 &&
@@ -602,13 +865,19 @@ export class AgentServer {
       }
       if (request.method === 'POST') {
         let name = '';
+        let parentId = '';
         try {
           const body: FolderNameMeta = JSON.parse(request.body || '{}') as FolderNameMeta;
           name = body.name || '';
+          parentId = body.parentId || '';
         } catch (error) {
           name = '';
+          parentId = '';
         }
         const meta: FolderNameMeta = { name: name };
+        if (parentId) {
+          meta.parentId = parentId;
+        }
         await this.relay(client, 'folder.create', JSON.stringify(meta), '');
         return;
       }
@@ -638,6 +907,27 @@ export class AgentServer {
         await this.relay(client, 'folder.delete', JSON.stringify(meta), '');
         return;
       }
+    }
+
+    if (
+      request.method === 'POST' &&
+      segments.length === 6 &&
+      segments[1] === 'api' &&
+      segments[2] === 'agent' &&
+      segments[3] === 'folders' &&
+      segments[5] === 'move' &&
+      segments[4].length > 0
+    ) {
+      let parentId = '';
+      try {
+        const body: FolderMoveMeta = JSON.parse(request.body || '{}') as FolderMoveMeta;
+        parentId = body.parentId || '';
+      } catch (error) {
+        parentId = '';
+      }
+      const moveMeta: FolderMoveMeta = { id: segments[4], parentId: parentId };
+      await this.relay(client, 'folder.move', JSON.stringify(moveMeta), '');
+      return;
     }
 
     if (
@@ -677,7 +967,7 @@ export class AgentServer {
     this.respond(
       client,
       404,
-      '{"ok":false,"error":"接口不存在","endpoints":["GET /api/agent/ping","GET /api/agent/help","GET /api/agent/banks","GET /api/agent/current","GET /api/agent/progress","GET /api/agent/records","GET /api/agent/history","GET /api/agent/banks/:id/questions","DELETE /api/agent/banks/:id","GET /api/agent/folders","POST /api/agent/folders","PATCH /api/agent/folders/:id","DELETE /api/agent/folders/:id","POST /api/agent/banks/:id/folder","POST /api/agent/import"]}'
+      '{"ok":false,"error":"接口不存在","endpoints":["GET /api/agent/ping","GET /api/agent/help","GET /api/agent/banks","GET /api/agent/current","GET /api/agent/progress","GET /api/agent/records","GET /api/agent/history","GET /api/agent/practice-records","GET /api/agent/practice-records/:id","POST /api/agent/practice-records/:id/wrong-replay","DELETE /api/agent/practice-records/:id","GET /api/agent/banks/:id/questions","DELETE /api/agent/banks/:id","GET /api/agent/folders","POST /api/agent/folders","PATCH /api/agent/folders/:id","DELETE /api/agent/folders/:id","POST /api/agent/folders/:id/move","POST /api/agent/banks/:id/folder","POST /api/agent/import"]}'
     );
   }
 
@@ -697,6 +987,84 @@ export class AgentServer {
       supplied = alt ? alt.trim() : '';
     }
     return supplied === this.token;
+  }
+
+  private recordActivity(client: socket.TCPSocketConnection, status: number, body: string): void {
+    const context = this.activityContexts.get(client);
+    if (!context) {
+      return;
+    }
+    this.activityContexts.delete(client);
+    try {
+      const now = Date.now();
+      const rawHeader = context.request.headers.get('x-tizhou-agent');
+      const headerName = rawHeader ? rawHeader.trim().slice(0, 60) : '';
+      const rawUserAgent = context.request.headers.get('user-agent');
+      const userAgent = rawUserAgent ? rawUserAgent.trim() : '';
+      const name = headerName || userAgent || '未知 Agent';
+      const key = headerName ? 'name:' + headerName.toLowerCase() : 'ua:' + userAgent;
+      const method = context.request.method ? context.request.method.toUpperCase() : 'GET';
+      const ok = status < 400 && body.indexOf('"ok":false') < 0;
+      const event: AgentActivityEvent = {
+        id: now.toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+        at: now,
+        agentKey: key,
+        agent: name,
+        method: method,
+        path: context.path,
+        action: describeAgentAction(method, context.path),
+        ok: ok,
+        status: status,
+        durationMs: Math.max(0, Date.now() - context.startedAt)
+      };
+      this.activityEvents.push(event);
+      if (this.activityEvents.length > AGENT_ACTIVITY_MAX_EVENTS) {
+        this.activityEvents.splice(0, this.activityEvents.length - AGENT_ACTIVITY_MAX_EVENTS);
+      }
+      const existing = this.activityAgents.get(key);
+      let agent: AgentActivityAgent;
+      if (existing) {
+        agent = existing;
+      } else {
+        agent = {
+          key: key,
+          name: name,
+          firstAt: now,
+          lastAt: now,
+          total: 0,
+          okCount: 0,
+          failCount: 0,
+          lastAction: '',
+          online: false
+        };
+        this.activityAgents.set(key, agent);
+      }
+      if (userAgent) {
+        agent.userAgent = userAgent;
+      }
+      agent.name = name;
+      agent.lastAt = now;
+      agent.total += 1;
+      if (ok) {
+        agent.okCount += 1;
+      } else {
+        agent.failCount += 1;
+      }
+      agent.lastAction = event.action;
+      if (this.activityAgents.size > AGENT_ACTIVITY_MAX_AGENTS) {
+        const sorted: AgentActivityAgent[] = [];
+        this.activityAgents.forEach((item: AgentActivityAgent) => {
+          sorted.push(item);
+        });
+        sorted.sort((a: AgentActivityAgent, b: AgentActivityAgent) => a.lastAt - b.lastAt);
+        const overflow = sorted.length - AGENT_ACTIVITY_MAX_AGENTS;
+        for (let i = 0; i < overflow; i++) {
+          this.activityAgents.delete(sorted[i].key);
+        }
+      }
+    } catch (error) {
+      // 活动记录失败不影响接口返回
+    }
   }
 
   private async relay(
@@ -754,11 +1122,12 @@ export class AgentServer {
   }
 
   private respond(client: socket.TCPSocketConnection, status: number, body: string): void {
+    this.recordActivity(client, status, body);
     const header = `HTTP/1.1 ${status} ${statusText(status)}\r\n` +
       'Content-Type: application/json; charset=utf-8\r\n' +
       `Content-Length: ${byteLength(body)}\r\n` +
       'Access-Control-Allow-Origin: *\r\n' +
-      'Access-Control-Allow-Headers: Authorization, Content-Type, X-Tizhou-Token\r\n' +
+      'Access-Control-Allow-Headers: Authorization, Content-Type, X-Tizhou-Token, X-Tizhou-Agent\r\n' +
       'Access-Control-Allow-Private-Network: true\r\n' +
       'Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n' +
       'Connection: close\r\n\r\n';
