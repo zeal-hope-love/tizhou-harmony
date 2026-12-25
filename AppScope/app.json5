@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.tizhou.app",
     "vendor": "example",
-    "versionCode": 1000504,
-    "versionName": "1.5.4",
+    "versionCode": 1000600,
+    "versionName": "1.6.0",
     "icon": "$media:layered_image",
     "label": "$string:app_name"
   }

@@ -120,6 +120,20 @@ interface PracticeRecordIdMeta {
   id: string;
 }
 
+interface QuestionItemMeta {
+  bankId: string;
+  questionId: string;
+}
+
+interface QuestionDeleteMeta {
+  bankId: string;
+  ids: string[];
+}
+
+interface QuestionDeleteBody {
+  ids?: string[];
+}
+
 interface FolderMoveMeta {
   id: string;
   parentId: string;
@@ -276,6 +290,7 @@ function hasSinglePathSegment(path: string, prefix: string, suffix: string): boo
 export function describeAgentAction(method: string, path: string): string {
   const m = method.toUpperCase();
   const p = path;
+  const segments = p.split('/');
   if (p === '/api/agent/ping') {
     return '确认连接';
   }
@@ -309,7 +324,41 @@ export function describeAgentAction(method: string, path: string): string {
     }
   }
   if (hasSinglePathSegment(p, '/api/agent/banks/', '/questions')) {
-    return '读取题目';
+    if (m === 'GET') {
+      return '读取题目';
+    }
+    if (m === 'POST') {
+      return '添加题目';
+    }
+    return `${m} ${p}`;
+  }
+  if (
+    segments.length === 7 &&
+    segments[1] === 'api' &&
+    segments[2] === 'agent' &&
+    segments[3] === 'banks' &&
+    segments[5] === 'questions' &&
+    segments[6] === 'delete' &&
+    m === 'POST'
+  ) {
+    return '批量删除题目';
+  }
+  if (
+    segments.length === 7 &&
+    segments[1] === 'api' &&
+    segments[2] === 'agent' &&
+    segments[3] === 'banks' &&
+    segments[5] === 'questions' &&
+    segments[4].length > 0 &&
+    segments[6].length > 0 &&
+    segments[6] !== 'delete'
+  ) {
+    if (m === 'PATCH') {
+      return '修改题目';
+    }
+    if (m === 'DELETE') {
+      return '删除题目';
+    }
   }
   if (hasSinglePathSegment(p, '/api/agent/banks/', '/folder')) {
     return '移动题库到文件夹';
@@ -851,6 +900,71 @@ export class AgentServer {
     }
 
     if (
+      request.method === 'POST' &&
+      segments.length === 6 &&
+      segments[1] === 'api' &&
+      segments[2] === 'agent' &&
+      segments[3] === 'banks' &&
+      segments[5] === 'questions' &&
+      segments[4].length > 0
+    ) {
+      const addMeta: DeleteMeta = { bankId: segments[4] };
+      await this.relay(client, 'question.add', JSON.stringify(addMeta), request.body);
+      return;
+    }
+
+    if (
+      request.method === 'POST' &&
+      segments.length === 7 &&
+      segments[1] === 'api' &&
+      segments[2] === 'agent' &&
+      segments[3] === 'banks' &&
+      segments[5] === 'questions' &&
+      segments[6] === 'delete' &&
+      segments[4].length > 0
+    ) {
+      let ids: string[] = [];
+      try {
+        const body: QuestionDeleteBody = JSON.parse(request.body || '{}') as QuestionDeleteBody;
+        const rawIds = body.ids;
+        if (rawIds && Array.isArray(rawIds)) {
+          ids = rawIds.map((item: string) => `${item}`);
+        }
+      } catch (error) {
+        ids = [];
+      }
+      if (ids.length === 0) {
+        this.respond(client, 400, '{"ok":false,"error":"请求体需要 ids 数组（要删除的题目 id）"}');
+        return;
+      }
+      const batchMeta: QuestionDeleteMeta = { bankId: segments[4], ids: ids };
+      await this.relay(client, 'question.delete', JSON.stringify(batchMeta), '');
+      return;
+    }
+
+    if (
+      segments.length === 7 &&
+      segments[1] === 'api' &&
+      segments[2] === 'agent' &&
+      segments[3] === 'banks' &&
+      segments[5] === 'questions' &&
+      segments[4].length > 0 &&
+      segments[6].length > 0 &&
+      segments[6] !== 'delete'
+    ) {
+      if (request.method === 'PATCH') {
+        const itemMeta: QuestionItemMeta = { bankId: segments[4], questionId: segments[6] };
+        await this.relay(client, 'question.update', JSON.stringify(itemMeta), request.body);
+        return;
+      }
+      if (request.method === 'DELETE') {
+        const delMeta: QuestionDeleteMeta = { bankId: segments[4], ids: [segments[6]] };
+        await this.relay(client, 'question.delete', JSON.stringify(delMeta), '');
+        return;
+      }
+    }
+
+    if (
       request.method === 'DELETE' &&
       segments.length === 5 &&
       segments[1] === 'api' &&
@@ -972,7 +1086,7 @@ export class AgentServer {
     this.respond(
       client,
       404,
-      '{"ok":false,"error":"接口不存在","endpoints":["GET /api/agent/ping","GET /api/agent/help","GET /api/agent/banks","GET /api/agent/current","GET /api/agent/progress","GET /api/agent/records","GET /api/agent/history","GET /api/agent/practice-records","GET /api/agent/practice-records/:id","POST /api/agent/practice-records/:id/wrong-replay","DELETE /api/agent/practice-records/:id","GET /api/agent/banks/:id/questions","DELETE /api/agent/banks/:id","GET /api/agent/folders","POST /api/agent/folders","PATCH /api/agent/folders/:id","DELETE /api/agent/folders/:id","POST /api/agent/folders/:id/move","POST /api/agent/banks/:id/folder","POST /api/agent/import"]}'
+      '{"ok":false,"error":"接口不存在","endpoints":["GET /api/agent/ping","GET /api/agent/help","GET /api/agent/banks","GET /api/agent/current","GET /api/agent/progress","GET /api/agent/records","GET /api/agent/history","GET /api/agent/practice-records","GET /api/agent/practice-records/:id","POST /api/agent/practice-records/:id/wrong-replay","DELETE /api/agent/practice-records/:id","GET /api/agent/banks/:id/questions","POST /api/agent/banks/:id/questions","PATCH /api/agent/banks/:id/questions/:questionId","DELETE /api/agent/banks/:id/questions/:questionId","POST /api/agent/banks/:id/questions/delete","DELETE /api/agent/banks/:id","GET /api/agent/folders","POST /api/agent/folders","PATCH /api/agent/folders/:id","DELETE /api/agent/folders/:id","POST /api/agent/folders/:id/move","POST /api/agent/banks/:id/folder","POST /api/agent/import"]}'
     );
   }
 
@@ -1140,7 +1254,7 @@ export class AgentServer {
       'Access-Control-Allow-Origin: *\r\n' +
       'Access-Control-Allow-Headers: Authorization, Content-Type, X-Tizhou-Token, X-Tizhou-Agent, X-Tizhou-Model\r\n' +
       'Access-Control-Allow-Private-Network: true\r\n' +
-      'Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n' +
+      'Access-Control-Allow-Methods: GET, POST, PATCH, DELETE, OPTIONS\r\n' +
       'Connection: close\r\n\r\n';
     client.send({ data: header + body })
       .then(() => {

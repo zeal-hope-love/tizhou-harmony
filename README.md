@@ -6,9 +6,28 @@
 
 **题舟的 HarmonyOS ArkTS WebView 外壳，复用同一套界面与本地数据**
 
-[主仓库](https://github.com/zeal-hope-love/tizhou) · [作品介绍](https://37pfcv8y1ujb9loz0en.traesite.cn) · [在线体验](https://37p8rybltiub2vleof7.traesite.cn) · [华为应用市场](https://appgallery.huawei.com/app/C6917624351147990215) · [下载 HAP](https://github.com/zeal-hope-love/tizhou-harmony/releases/latest)
+[主仓库](https://github.com/zeal-hope-love/tizhou) · [作品介绍](https://37pfcv8y1ujb9loz0en.traesite.cn) · [在线体验](https://37p8rybltiub2vleof7.traesite.cn) · [下载 HAP](https://github.com/zeal-hope-love/tizhou-harmony/releases/latest)
 
 </div>
+
+## 下载安装
+
+<table>
+  <tr>
+    <td align="center" width="240">
+      <a href="https://appgallery.huawei.com/app/detail?id=com.tizhou.app"><img src="docs/appgallery-badge.png" alt="华为应用市场下载" height="56" /></a><br />
+      <sub><b>推荐</b> · 应用市场内搜索「题舟」</sub>
+    </td>
+    <td align="center" width="240">
+      <a href="https://github.com/zeal-hope-love/tizhou-harmony/releases/latest"><img src="docs/hap-badge.png" alt="下载 HAP" height="56" /></a><br />
+      <sub>手动安装 · 需自备签名证书</sub>
+    </td>
+  </tr>
+</table>
+
+> **提示**：如果华为应用市场提示「此应用暂不支持在当前设备安装」，请先确认系统版本不低于 **HarmonyOS 6.1.0（API 23）**、设备类型为手机。本应用 `compatibleSdkVersion = 6.1.0(23)`，低于此版本的系统无法安装。
+>
+> 补充：HarmonyOS 6.0 只是 API 20，仍低于本包的 API 23 门槛；看到「6.0.x」就属于不达标。
 
 ![题舟鸿蒙版主界面](docs/preview-home.jpg)
 
@@ -26,6 +45,21 @@
 - 返回键：WebView 有历史时回退，否则退出应用
 
 ## 构建
+
+> **发版纪律**：日常改动不要打 release 包。只有明确要上架时才打包，且**打包前必须先跑完自测**。
+
+### 发布前自测（必做）
+
+```bash
+node scripts/harmony-release-check.mjs            # 有设备/模拟器时
+node scripts/harmony-release-check.mjs --skip-device   # 无设备时
+```
+
+脚本会检查：TypeScript 类型、`dist-single` 关键标记（`tz-join=2 / acceptScanAnswer=2 / answerCode=0 / 应答码=0`）、`rawfile` 与 `dist-single` 的 sha256 是否一致、签名配置是否为 release 证书、版本号三处是否一致、设备是否已连接且应用已安装。**任何一项失败都不允许打包。**
+
+除脚本外，还必须手工走一遍本次改动涉及的功能（安装后启动不白屏、改动页面/流程可正常使用）。
+
+### 打包
 
 需要 DevEco Studio / HarmonyOS SDK（API 23）与 `devecocli`。
 

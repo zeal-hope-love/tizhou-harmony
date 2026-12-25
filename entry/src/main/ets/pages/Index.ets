@@ -819,9 +819,16 @@ struct Index {
     }
   }
 
-  // 用系统浏览器打开外链
+  // 用系统浏览器 / 应用市场打开外链
   private openInBrowser(url: string): void {
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    const allowed =
+      url.startsWith('http://') ||
+      url.startsWith('https://') ||
+      url.startsWith('store://') ||
+      url.startsWith('appmarket://') ||
+      url.startsWith('hiapp://') ||
+      url.startsWith('agmarket://');
+    if (!allowed) {
       return;
     }
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
